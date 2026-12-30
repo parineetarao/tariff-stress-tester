@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { motion } from 'framer-motion'
 import PortfolioInput from './PortfolioInput'
 import CompareResult from './CompareResult'
-import { comparePortfolios } from '../api'
+import { comparePortfolios, errorMessage } from '../api'
 
 export default function CompareView({ onBack }) {
   const [portfolioA, setPortfolioA] = useState(null)
@@ -32,27 +32,26 @@ export default function CompareView({ onBack }) {
       const result = await comparePortfolios(portfolioA, portfolioB)
       setCompareResult(result)
     } catch (err) {
-      setError(err.response?.data?.detail || 'Comparison failed. Please try again.')
+      setError(errorMessage(err))
     } finally {
       setLoading(false)
     }
   }
 
-  if (compareResult) {
-    return (
+  return (
+    <>
+    {compareResult && (
       <CompareResult
         result={compareResult}
         onBack={() => setCompareResult(null)}
       />
-    )
-  }
-
-  return (
+    )}
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.6 }}
       style={{
+        display: compareResult ? 'none' : 'block',
         maxWidth: '1400px',
         margin: '0 auto',
         padding: 'clamp(16px, 4vw, 80px)',
@@ -119,7 +118,8 @@ export default function CompareView({ onBack }) {
           <PortfolioInput
             onAnalyze={handleSetPortfolioA}
             showLabel={false}
-            buttonText="Set Portfolio A"
+            buttonText={portfolioA ? '✓ Portfolio A set' : 'Set Portfolio A'}
+            onChange={() => setPortfolioA(null)}
           />
         </motion.div>
 
@@ -176,7 +176,8 @@ export default function CompareView({ onBack }) {
           <PortfolioInput
             onAnalyze={handleSetPortfolioB}
             showLabel={false}
-            buttonText="Set Portfolio B"
+            buttonText={portfolioB ? '✓ Portfolio B set' : 'Set Portfolio B'}
+            onChange={() => setPortfolioB(null)}
           />
         </motion.div>
       </div>
@@ -293,5 +294,6 @@ export default function CompareView({ onBack }) {
         average risk across all scenarios.
       </motion.div>
     </motion.div>
+    </>
   )
 }

@@ -6,6 +6,8 @@ All services import from here — this is the single source of truth
 for data structures across the entire backend.
 """
 
+import re
+
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Dict
 
@@ -25,11 +27,14 @@ class HoldingInput(BaseModel):
     ticker: str = Field(..., min_length=1, max_length=10)
     weight: float = Field(..., gt=0, le=1)
 
-    @field_validator("ticker")
+    @field_validator("ticker", mode="before")
     @classmethod
-    def ticker_must_be_uppercase(cls, v: str) -> str:
-        """Normalise ticker to uppercase so 'aapl' and 'AAPL' both work."""
-        return v.upper().strip()
+    def normalise_ticker(cls, v):
+        """Trim and uppercase; write class shares the Yahoo way (BRK.B -> BRK-B)."""
+        if not isinstance(v, str):
+            return v
+        v = v.strip().upper()
+        return re.sub(r"^([A-Z]+)\.([AB])$", r"\1-\2", v)
 
 
 class PortfolioRequest(BaseModel):
@@ -43,7 +48,7 @@ class PortfolioRequest(BaseModel):
         initial_value: Portfolio value in USD. Defaults to 100,000.
     """
     holdings: List[HoldingInput] = Field(..., min_length=2, max_length=10)
-    initial_value: float = Field(default=100_000, gt=0)
+    initial_value: float = Field(default=100_000, gt=0, le=1e12)
 
     @field_validator("holdings")
     @classmethod
@@ -52,6 +57,11 @@ class PortfolioRequest(BaseModel):
         Reject portfolios where weights don't sum to ~1.0.
         Allows a small tolerance of 0.01 for floating point rounding.
         """
+        tickers = [h.ticker for h in v]
+        duplicates = sorted({t for t in tickers if tickers.count(t) > 1})
+        if duplicates:
+            raise ValueError(f"Duplicate tickers: {', '.join(duplicates)}")
+
         total = sum(h.weight for h in v)
         if abs(total - 1.0) > 0.01:
             raise ValueError(

@@ -280,7 +280,7 @@ export default function WorldExposureMap() {
               const isHighlighted = !!highlight
               return (
                 <path
-                  key={country.id}
+                  key={country.id ?? country.properties.name}
                   d={pathGenerator(country)}
                   fill={isHighlighted ? highlight.color : 'var(--bg-surface)'}
                   fillOpacity={isHighlighted ? 0.15 : 0.2}

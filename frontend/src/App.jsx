@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useEffect } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import Navbar from './components/Navbar'
 import Hero from './components/Hero'
@@ -17,7 +17,7 @@ import WhatIfPanel from './components/WhatIfPanel'
 import MethodologyStrip from './components/MethodologyStrip'
 import Footer from './components/Footer'
 import CompareView from './components/CompareView'
-import { analyzePortfolio } from './api'
+import { analyzePortfolio, errorMessage, wakeBackend } from './api'
 import { exportToCSV } from './utils/exportResults'
 
 export default function App() {
@@ -26,10 +26,17 @@ export default function App() {
   const [error, setError] = useState(null)
   const [comparing, setComparing] = useState(false)
   const [exposureView, setExposureView] = useState('orbit')
+  const [lastInput, setLastInput] = useState(null)
+
+  // Start waking the backend as soon as the page opens
+  useEffect(() => {
+    wakeBackend().catch(() => {})
+  }, [])
 
   const handleAnalyze = async (holdings, initialValue) => {
     setLoading(true)
     setError(null)
+    setLastInput({ holdings, initialValue })
     try {
       const data = await analyzePortfolio(holdings, initialValue)
       setResults(data)
@@ -41,7 +48,7 @@ export default function App() {
         }
       }, 100)
     } catch (err) {
-      setError(err.message || 'Failed to analyze portfolio')
+      setError(errorMessage(err))
       console.error('Analysis error:', err)
     } finally {
       setLoading(false)
@@ -159,14 +166,18 @@ export default function App() {
                     margin: 0,
                   }}
                 >
-                  Results appear in under 5 seconds
+                  Results usually appear within seconds (up to a minute if the server is waking up)
                 </p>
               </motion.div>
 
               {/* Input or Results */}
               {!results ? (
                 <>
-                  <PortfolioInput onSubmit={handleAnalyze} loading={loading} />
+                  <PortfolioInput
+                    onSubmit={handleAnalyze}
+                    loading={loading}
+                    defaults={lastInput}
+                  />
                   <AnimatePresence>
                     {loading && (
                       <motion.div

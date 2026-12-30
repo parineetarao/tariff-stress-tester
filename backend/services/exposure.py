@@ -209,49 +209,27 @@ def get_exposure_for_ticker(ticker: str) -> SectorExposure:
     return SECTOR_EXPOSURE_MAP.get(sector, SECTOR_EXPOSURE_MAP["Unknown"])
 
 
-def get_scenario_multiplier(
-    ticker: str,
-    scenario: Scenario,
-) -> TariffMultiplier:
-    """
-    Return the tariff multiplier for a ticker under a specific scenario.
-
-    Args:
-        ticker:   Uppercase stock ticker symbol
-        scenario: Scenario enum value
-
-    Returns:
-        TariffMultiplier with mean_factor and vol_multiplier
-    """
-    exposure = get_exposure_for_ticker(ticker)
-    return {
-        Scenario.baseline:   exposure.baseline,
-        Scenario.escalation: exposure.escalation,
-        Scenario.trade_war:  exposure.trade_war,
-    }[scenario]
-
-
-def build_exposure_report(tickers: list[str]) -> list[dict]:
+def build_exposure_report(
+    tickers: list[str],
+    exposures: list[SectorExposure],
+) -> list[dict]:
     """
     Build the exposure data for all holdings in the portfolio.
     Feeds directly into HoldingExposure schema and frontend heatmap.
 
-    Uses get_exposure_for_ticker exclusively — no direct sector
-    lookups or duplicate logic.
-
     Args:
-        tickers: List of uppercase ticker symbols
+        tickers:   list of uppercase ticker symbols
+        exposures: get_exposure_for_ticker result per ticker, same order
 
     Returns:
         List of dicts with ticker, sector, exposure_score, exposure_label
     """
-    report = []
-    for ticker in tickers:
-        exposure = get_exposure_for_ticker(ticker)
-        report.append({
+    return [
+        {
             "ticker":         ticker,
             "sector":         exposure.sector_name,
             "exposure_score": exposure.exposure_score,
             "exposure_label": exposure.exposure_label,
-        })
-    return report
+        }
+        for ticker, exposure in zip(tickers, exposures)
+    ]

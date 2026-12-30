@@ -122,12 +122,12 @@ def generate_template_summary(
 
     if high_exp:
         high_tickers = ", ".join(h["ticker"] for h in high_exp)
-        high_sectors = list(set(h["sector"] for h in high_exp))
+        high_sectors = list(dict.fromkeys(h["sector"] for h in high_exp))
         sector_str = " and ".join(high_sectors[:2])
         sentence2 = (
             f"The portfolio is {concentration}, with {high_tickers} "
-            f"carrying critical tariff exposure through {sector_str} — "
-            f"sectors directly targeted by current import restrictions."
+            f"carrying high tariff exposure through {sector_str} — "
+            f"sectors this model treats as highly tariff-sensitive."
         )
     else:
         most_exp = _get_most_exposed(holdings_exposure)
@@ -151,7 +151,7 @@ def generate_template_summary(
             f"With no low-exposure holdings acting as a buffer, consider "
             f"adding Utilities or Consumer Staples positions to reduce "
             f"the {prob_10*100:.1f}% probability of a 10%+ loss under "
-            f"escalation."
+            f"the {worst_label} scenario."
         )
     else:
         sentence3 = (
@@ -164,7 +164,7 @@ def generate_template_summary(
     return f"{sentence1}\n\n{sentence2}\n\n{sentence3}\n\n(Not financial advice.)"
 
 
-async def generate_llm_summary(
+def generate_llm_summary(
     tickers: list[str],
     weights: list[float],
     metrics_by_scenario: dict,
@@ -191,7 +191,7 @@ async def generate_llm_summary(
         Exception: any OpenAI API or network error, uncaught,
                    so the caller can decide to fall back cleanly.
     """
-    from openai import AsyncOpenAI
+    from openai import OpenAI
 
     worst_name, _ = _get_worst_scenario(metrics_by_scenario)
 
@@ -213,9 +213,10 @@ async def generate_llm_summary(
         for scenario, m in metrics_by_scenario.items()
     )
 
-    client = AsyncOpenAI(api_key=api_key)
+    # Fail fast: the template summary is a good fallback
+    client = OpenAI(api_key=api_key, timeout=15, max_retries=0)
 
-    response = await client.chat.completions.create(
+    response = client.chat.completions.create(
         model="gpt-4o-mini",
         max_tokens=200,
         messages=[
@@ -253,7 +254,7 @@ async def generate_llm_summary(
     return response.choices[0].message.content.strip()
 
 
-async def generate_summary(
+def generate_summary(
     tickers: list[str],
     weights: list[float],
     metrics_by_scenario: dict,
@@ -287,7 +288,7 @@ async def generate_summary(
         )
 
     try:
-        return await generate_llm_summary(
+        return generate_llm_summary(
             tickers, weights, metrics_by_scenario,
             holdings_exposure, api_key
         )

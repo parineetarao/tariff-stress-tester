@@ -1,36 +1,59 @@
 import React, { useState } from 'react'
 import { motion } from 'framer-motion'
 
-export default function PortfolioInput({ onSubmit, onAnalyze, loading, showLabel = true, buttonText = 'Run Analysis — 10,000 simulations' }) {
-  const [initialValue, setInitialValue] = useState(100000)
-  const [holdings, setHoldings] = useState([
-    { ticker: 'AAPL', weight: 40 },
-    { ticker: 'NVDA', weight: 35 },
-    { ticker: 'JNJ', weight: 25 },
-  ])
+export default function PortfolioInput({ onSubmit, onAnalyze, loading, showLabel = true, buttonText = 'Run Analysis — 10,000 simulations', defaults, onChange }) {
+  const [initialValue, setInitialValue] = useState(defaults?.initialValue ?? 100000)
+  const [holdings, setHoldings] = useState(() =>
+    defaults?.holdings.map((h) => ({ ticker: h.ticker, weight: +(h.weight * 100).toFixed(2) })) ?? [
+      { ticker: 'AAPL', weight: 40 },
+      { ticker: 'NVDA', weight: 35 },
+      { ticker: 'JNJ', weight: 25 },
+    ]
+  )
 
   const totalWeight = holdings.reduce((sum, h) => sum + (parseFloat(h.weight) || 0), 0)
-  const isValid = Math.abs(totalWeight - 100) < 0.01 && holdings.length > 0
+  const tickers = holdings.map((h) => h.ticker.trim().toUpperCase())
+  // Mirrors the backend's rules. The weight tolerance covers equal-weight
+  // rounding (e.g. 3 x 33.33%); weights are normalised on submit.
+  const problem =
+    holdings.length < 2 || holdings.length > 10
+      ? 'Enter between 2 and 10 holdings'
+      : tickers.some((t) => !t)
+      ? 'Every holding needs a ticker'
+      : new Set(tickers).size !== tickers.length
+      ? 'Each ticker can only appear once'
+      : holdings.some((h) => !(parseFloat(h.weight) > 0))
+      ? 'Every weight must be above 0%'
+      : Math.abs(totalWeight - 100) > 0.05
+      ? 'Weights must sum to 100%'
+      : !(initialValue > 0)
+      ? 'Enter a portfolio value'
+      : null
+  const isValid = !problem
 
   const addHolding = () => {
     setHoldings([...holdings, { ticker: '', weight: '' }])
+    onChange?.()
   }
 
   const updateHolding = (index, field, value) => {
     const newHoldings = [...holdings]
     newHoldings[index][field] = value
     setHoldings(newHoldings)
+    onChange?.()
   }
 
   const removeHolding = (index) => {
     if (holdings.length > 1) {
       setHoldings(holdings.filter((_, i) => i !== index))
+      onChange?.()
     }
   }
 
   const equalWeight = () => {
     const w = (100 / holdings.length).toFixed(2)
     setHoldings(holdings.map(h => ({ ...h, weight: parseFloat(w) })))
+    onChange?.()
   }
 
   const handleSubmit = (e) => {
@@ -38,8 +61,8 @@ export default function PortfolioInput({ onSubmit, onAnalyze, loading, showLabel
     if (!isValid) return
 
     const formattedHoldings = holdings.map(h => ({
-      ticker: h.ticker.toUpperCase(),
-      weight: parseFloat(h.weight) / 100,
+      ticker: h.ticker.trim().toUpperCase(),
+      weight: parseFloat(h.weight) / totalWeight,
     }))
 
     // Use onAnalyze if provided (comparison mode), otherwise use onSubmit (normal mode)
@@ -49,7 +72,7 @@ export default function PortfolioInput({ onSubmit, onAnalyze, loading, showLabel
 
   const weightPercentage = Math.min(totalWeight, 100)
   const weightColor =
-    totalWeight === 100 ? '#00d4aa' : totalWeight > 100 ? '#ef4444' : '#f59e0b'
+    Math.abs(totalWeight - 100) <= 0.05 ? '#00d4aa' : totalWeight > 100 ? '#ef4444' : '#f59e0b'
 
   return (
     <motion.form
@@ -115,7 +138,11 @@ export default function PortfolioInput({ onSubmit, onAnalyze, loading, showLabel
         <input
           type="number"
           value={initialValue}
-          onChange={(e) => setInitialValue(parseFloat(e.target.value) || 0)}
+          onChange={(e) => {
+            setInitialValue(parseFloat(e.target.value) || 0)
+            onChange?.()
+          }}
+          step="any"
           style={{
             width: '100%',
             height: '40px',
@@ -223,6 +250,7 @@ export default function PortfolioInput({ onSubmit, onAnalyze, loading, showLabel
               onChange={(e) => updateHolding(index, 'weight', e.target.value)}
               min="0"
               max="100"
+              step="any"
               style={{
                 height: '40px',
                 padding: '0 14px',
@@ -481,7 +509,7 @@ export default function PortfolioInput({ onSubmit, onAnalyze, loading, showLabel
             Simulating 10,000 paths...
           </>
         ) : !isValid ? (
-          'Weights must sum to 100%'
+          problem
         ) : (
           buttonText
         )}

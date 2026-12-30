@@ -2,7 +2,11 @@ import React from 'react'
 import { motion } from 'framer-motion'
 
 export default function RiskSummaryCard({ summary, computationTime }) {
-  const sentences = summary.split('. ').filter(s => s.trim())
+  // One block per paragraph; the disclaimer is rendered separately below
+  const paragraphs = summary
+    .replace('(Not financial advice.)', '')
+    .split(/\n+/)
+    .filter((p) => p.trim())
 
   return (
     <motion.div
@@ -56,7 +60,7 @@ export default function RiskSummaryCard({ summary, computationTime }) {
               color: '#00d4aa',
             }}
           >
-            AI Risk Summary
+            Risk Summary
           </span>
         </div>
 
@@ -108,18 +112,18 @@ export default function RiskSummaryCard({ summary, computationTime }) {
 
       {/* Sentences */}
       <div>
-        {sentences.map((sentence, i) => (
+        {paragraphs.map((paragraph, i) => (
           <div
             key={i}
             style={{
               padding: '12px 0',
-              borderBottom: i < sentences.length - 1 ? '1px solid rgba(255,255,255,0.04)' : 'none',
+              borderBottom: i < paragraphs.length - 1 ? '1px solid rgba(255,255,255,0.04)' : 'none',
               fontSize: i === 0 ? '15px' : '14px',
               color: i === 0 ? '#c8c8d4' : '#8b8b9e',
               lineHeight: 1.8,
             }}
           >
-            {sentence.trim()}.
+            {paragraph.trim()}
           </div>
         ))}
       </div>

@@ -14,8 +14,9 @@ Engineering internship applications.
 
 Users input a stock portfolio (tickers + weights). The app fetches 
 2 years of live market data, runs a full Monte Carlo simulation, and 
-returns risk metrics, a scenario fan chart, and an AI-generated 
-plain-English risk summary — all in under 5 seconds.
+returns risk metrics, a scenario fan chart, and a plain-English 
+risk summary, usually within seconds (longer if the free-tier 
+backend is waking from sleep).
 
 **Three scenarios modelled:**
 - **Baseline** — current tariff levels hold, no adjustment
@@ -46,8 +47,10 @@ estimates, not made-up numbers.
 
 ### Monte Carlo simulation
 - 10,000 simulation paths per scenario over 180 trading days
-- Uses `numpy.random.multivariate_normal` to draw **correlated** 
-  daily returns for all holdings simultaneously
+- Draws **correlated** returns for all holdings simultaneously. 
+  Daily log returns are i.i.d. normal, so each checkpoint interval 
+  is sampled in one exact step
+- Fixed random seed: identical inputs give identical results
 - Correlation structure captured via the full covariance matrix 
   of historical log returns
 - This is the methodologically correct approach — simulating 
@@ -63,7 +66,10 @@ Log returns are used instead of simple returns because they are:
 ### Tariff exposure model
 Each stock's GICS sector maps to a `TariffMultiplier` containing:
 - `mean_factor`: relative reduction in expected annual return
-  Applied as `new_mean = historical_mean × (1 + mean_factor)`
+  Applied as `new_mean = mean + mean_factor × |mean|`, where 
+  `mean` is the expected (arithmetic) return. The log drift is then 
+  `new_mean - new_variance / 2`, so higher volatility never raises 
+  expected value
 - `vol_multiplier`: multiplicative increase in volatility
 
 Relative (not absolute) mean adjustment ensures shocks scale 
@@ -96,7 +102,7 @@ SOX index behaviour during 2018-2019 tariff escalation.
 
 ## Architecture
 tariff-stress-tester/
-├── backend/                    # FastAPI — deployed on Railway
+├── backend/                    # FastAPI — deployed on Render
 │   ├── main.py                 # App entry point, CORS, router registration
 │   ├── routers/
 │   │   ├── portfolio.py        # POST /portfolio/analyze
@@ -141,7 +147,7 @@ tariff-stress-tester/
 | Charts | Recharts |
 | Animations | Framer Motion |
 | Styling | Tailwind CSS |
-| Backend deploy | Railway |
+| Backend deploy | Render |
 | Frontend deploy | Vercel |
 
 ---

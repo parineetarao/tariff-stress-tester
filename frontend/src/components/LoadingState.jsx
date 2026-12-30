@@ -53,7 +53,8 @@ export default function LoadingState() {
           textAlign: 'center',
         }}
       >
-        Simulating 10,000 portfolio paths across 3 tariff scenarios
+        Simulating 10,000 portfolio paths across 3 tariff scenarios.
+        If the server was asleep, this can take up to a minute.
       </div>
 
       {/* Status Strip */}

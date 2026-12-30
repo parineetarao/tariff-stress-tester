@@ -6,19 +6,16 @@ applies tariff scenario adjustments, and simulates 10,000 portfolio
 paths over 180 trading days using correlated multivariate normal
 returns.
 
-Critical methodological choice: we use numpy.random.multivariate_normal
-to draw correlated daily returns for all holdings simultaneously. This
-correctly models the fact that stocks in the same sector tend to move
-together — especially under macro shocks like tariff escalation.
-Assuming independence (drawing each stock separately) would
-dramatically underestimate portfolio risk.
+Critical methodological choice: holdings are simulated jointly using the
+full covariance matrix. This models the fact that stocks in the same sector
+tend to move together, especially under macro shocks like tariff escalation.
+Assuming independence would dramatically underestimate portfolio risk.
 """
 
 import numpy as np
 import pandas as pd
-from typing import Tuple
 
-from services.exposure import get_scenario_multiplier, Scenario
+from services.exposure import SectorExposure, Scenario
 
 # Simulation constants — these are architectural decisions
 N_SIMULATIONS = 10_000          # number of Monte Carlo paths
@@ -26,107 +23,76 @@ HORIZON_DAYS = 180              # total simulation horizon
 CHECKPOINTS = [30, 90, 180]     # days at which we snapshot portfolio value
 TRADING_DAYS_PER_YEAR = 252
 RISK_FREE_RATE = 0.045          # annualised, ~current US 10yr yield
+RANDOM_SEED = 42                # same inputs always give the same results
 
 
 def _apply_scenario_adjustments(
-    mean_returns: pd.Series,
-    cov_matrix: pd.DataFrame,
-    tickers: list[str],
-    scenario: Scenario,
-) -> Tuple[np.ndarray, np.ndarray]:
+    mean_returns: np.ndarray,
+    cov: np.ndarray,
+    mean_factors: np.ndarray,
+    vol_multipliers: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
     """
-    Apply tariff multipliers to mean returns and covariance matrix.
+    Apply tariff multipliers to annualised parameters.
 
-    Mean adjustment is RELATIVE: new_mean = historical_mean * (1 + mean_factor)
-    Vol adjustment is multiplicative on the covariance matrix.
+    mean_returns are mean LOG returns. The tariff shock applies to the
+    expected (arithmetic) return, mu = log_mean + variance / 2, and the
+    result is converted back to log drift with the stressed variance.
+    Without this, raising volatility would raise expected portfolio value.
 
-    The scenario divergence is intentionally amplified slightly beyond
-    the raw multipliers to ensure visible fan chart separation.
-    Without this, differences at the daily scale (~0.001) are too small
-    to produce visually distinguishable 180-day paths.
+    The shock is mu + factor * |mu|, so a negative factor always lowers the
+    return, including when the historical return is already negative.
+
+    Returns:
+        (adjusted expected returns, adjusted covariance), both annualised
     """
-    n = len(tickers)
-    adj_annual_means = np.zeros(n)
-    vol_multipliers = np.zeros(n)
+    expected = mean_returns + np.diag(cov) / 2
+    adj_expected = expected + mean_factors * np.abs(expected)
+    adj_cov = cov * np.outer(vol_multipliers, vol_multipliers)
+    return adj_expected, adj_cov
 
-    for i, ticker in enumerate(tickers):
-        multiplier = get_scenario_multiplier(ticker, scenario)
-        adj_annual_means[i] = (
-            mean_returns[ticker] * (1 + multiplier.mean_factor)
-        )
-        vol_multipliers[i] = multiplier.vol_multiplier
-
-    # Convert annualised means to daily
-    adj_daily_means = adj_annual_means / TRADING_DAYS_PER_YEAR
-
-    # Scale covariance by vol multipliers
-    cov_array = cov_matrix.values.copy()
-    for i in range(n):
-        for j in range(n):
-            cov_array[i, j] *= vol_multipliers[i] * vol_multipliers[j]
-
-    # Convert annualised covariance to daily
-    adj_daily_cov = cov_array / TRADING_DAYS_PER_YEAR
-
-    return adj_daily_means, adj_daily_cov
 
 def _run_simulation(
-    daily_means: np.ndarray,
-    daily_cov: np.ndarray,
+    adj_expected: np.ndarray,
+    cov: np.ndarray,
+    vol_multipliers: np.ndarray,
     weights: np.ndarray,
     initial_value: float,
 ) -> dict:
     """
-    Run the Monte Carlo simulation and return terminal values
-    at each checkpoint day.
+    Simulate buy-and-hold portfolio values at each checkpoint day.
 
-    Each path:
-      - Starts at initial_value
-      - Each day: draw correlated log returns for all stocks
-      - Apply log returns: price *= exp(return)
-      - Portfolio value = weighted sum of individual stock values
-      - Snapshot at days 30, 90, 180
-
-    Args:
-        daily_means:   adjusted daily mean returns, shape (n_stocks,)
-        daily_cov:     adjusted daily covariance matrix, shape (n, n)
-        weights:       portfolio weights, shape (n_stocks,)
-        initial_value: starting portfolio value in USD
+    Daily log returns are i.i.d. multivariate normal, so the return over k
+    days is exactly normal with k times the daily mean and covariance. We
+    draw once per checkpoint interval instead of once per day.
 
     Returns:
-        Dictionary mapping checkpoint day to array of
-        terminal values, shape (N_SIMULATIONS,)
+        Dictionary mapping checkpoint day to an array of N_SIMULATIONS values
     """
-    # snapshots[30] = array of 10,000 portfolio values at day 30
-    snapshots = {day: np.zeros(N_SIMULATIONS) for day in CHECKPOINTS}
+    # Square root of the historical covariance (eigh tolerates near-singular
+    # matrices). Scenarios only rescale its rows, so all three share the same
+    # random shocks and differ purely because of the tariff assumptions.
+    eigenvalues, eigenvectors = np.linalg.eigh(cov)
+    root = eigenvectors * np.sqrt(np.clip(eigenvalues, 0, None))
+    root = root * vol_multipliers[:, None]
 
-    # Current value of each stock position across all simulations
-    # Shape: (N_SIMULATIONS, n_stocks)
-    # Each stock starts at its weighted portion of initial_value
-    stock_values = np.outer(
-        np.ones(N_SIMULATIONS),
-        weights * initial_value
-    )
+    daily_drift = (
+        adj_expected - np.sum(root ** 2, axis=1) / 2
+    ) / TRADING_DAYS_PER_YEAR
 
-    for day in range(1, HORIZON_DAYS + 1):
-        # Draw correlated daily log returns for all stocks simultaneously
-        # Shape: (N_SIMULATIONS, n_stocks)
-        # Each row is one simulation's daily return vector
-        # Correlations from daily_cov ensure stocks move together
-        log_returns = np.random.multivariate_normal(
-            mean=daily_means,
-            cov=daily_cov,
-            size=N_SIMULATIONS,
-        )
+    rng = np.random.default_rng(RANDOM_SEED)
+    cumulative = np.zeros((N_SIMULATIONS, len(weights)))
+    snapshots = {}
+    previous_day = 0
 
-        # Apply log returns: multiply each stock value by exp(return)
-        # This is the correct way to apply log returns
-        # (NOT stock_values += stock_values * return)
-        stock_values = stock_values * np.exp(log_returns)
-
-        # Snapshot portfolio value at checkpoints
-        if day in CHECKPOINTS:
-            snapshots[day] = stock_values.sum(axis=1)
+    for day in CHECKPOINTS:
+        step = day - previous_day
+        shocks = rng.standard_normal((N_SIMULATIONS, len(weights)))
+        cumulative += daily_drift * step + (
+            shocks @ root.T
+        ) * np.sqrt(step / TRADING_DAYS_PER_YEAR)
+        snapshots[day] = np.exp(cumulative) @ (weights * initial_value)
+        previous_day = day
 
     return snapshots
 
@@ -134,67 +100,37 @@ def _run_simulation(
 def _compute_metrics(
     terminal_values: np.ndarray,
     initial_value: float,
-    daily_means: np.ndarray,
-    daily_cov: np.ndarray,
+    adj_expected: np.ndarray,
+    adj_cov: np.ndarray,
     weights: np.ndarray,
 ) -> dict:
     """
     Compute scalar risk metrics from the terminal value distribution.
 
-    Args:
-        terminal_values: array of 10,000 terminal portfolio values
-        initial_value:   starting portfolio value
-        daily_means:     adjusted daily mean returns
-        daily_cov:       adjusted daily covariance matrix
-        weights:         portfolio weights
-
     Returns:
         Dictionary of risk metrics matching the RiskMetrics schema
     """
-    # VaR: the 5th percentile of terminal values
-    # i.e. in 95% of simulations, portfolio ends above this value
+    # VaR: loss at the 5th percentile of terminal values
     var_threshold = np.percentile(terminal_values, 5)
     var_95 = initial_value - var_threshold
 
-    # CVaR: mean of all values below the VaR threshold
-    # i.e. average outcome in the worst 5% of cases
+    # CVaR: average loss in the worst 5% of cases
     tail_values = terminal_values[terminal_values <= var_threshold]
     cvar_95 = initial_value - np.mean(tail_values)
 
-    # Expected (mean) terminal value
-    expected_value = np.mean(terminal_values)
-
-    # Probability of loss > 10%
-    threshold_10 = initial_value * 0.90
-    prob_loss_10 = np.mean(terminal_values < threshold_10)
-
-    # Probability of loss > 20%
-    threshold_20 = initial_value * 0.80
-    prob_loss_20 = np.mean(terminal_values < threshold_20)
-
-    # Portfolio-level annualised return and volatility
-    # Weighted combination of individual stock parameters
-    ann_return = float(np.dot(weights, daily_means) * TRADING_DAYS_PER_YEAR)
-    port_variance = float(
-        weights @ (daily_cov * TRADING_DAYS_PER_YEAR) @ weights
-    )
-    ann_vol = float(np.sqrt(port_variance))
-
-    # Sharpe ratio
-    sharpe = (
-        (ann_return - RISK_FREE_RATE) / ann_vol
-        if ann_vol > 0 else 0.0
-    )
+    ann_return = float(weights @ adj_expected)
+    ann_vol = float(np.sqrt(weights @ adj_cov @ weights))
+    sharpe = (ann_return - RISK_FREE_RATE) / ann_vol if ann_vol > 0 else 0.0
 
     return {
-        "expected_value":    float(expected_value),
+        "expected_value":    float(np.mean(terminal_values)),
         "var_95":            float(var_95),
         "cvar_95":           float(cvar_95),
         "sharpe_ratio":      float(sharpe),
-        "annualised_return": float(ann_return),
-        "annualised_vol":    float(ann_vol),
-        "prob_loss_10pct":   float(prob_loss_10),
-        "prob_loss_20pct":   float(prob_loss_20),
+        "annualised_return": ann_return,
+        "annualised_vol":    ann_vol,
+        "prob_loss_10pct":   float(np.mean(terminal_values < initial_value * 0.90)),
+        "prob_loss_20pct":   float(np.mean(terminal_values < initial_value * 0.80)),
     }
 
 
@@ -229,51 +165,46 @@ def run_scenario(
     weights: list[float],
     initial_value: float,
     scenario: Scenario,
+    exposures: list[SectorExposure],
 ) -> dict:
     """
-    Master function: run the full Monte Carlo simulation for one scenario.
-
-    This is the only function called by the portfolio router.
-    It orchestrates all steps:
-      1. Apply tariff adjustments to parameters
-      2. Run 10,000 simulation paths
-      3. Compute risk metrics from terminal values
-      4. Compute fan chart percentile bands
+    Run the full Monte Carlo simulation for one scenario.
 
     Args:
-        mean_returns:  annualised mean returns from data_fetcher
+        mean_returns:  annualised mean log returns from data_fetcher
         cov_matrix:    annualised covariance matrix from data_fetcher
         tickers:       list of ticker symbols
-        weights:       portfolio weights as decimals (must sum to 1.0)
+        weights:       portfolio weights as decimals
         initial_value: starting portfolio value in USD
         scenario:      'baseline', 'escalation', or 'trade_war'
+        exposures:     sector exposure profile per ticker, same order
 
     Returns:
         Dictionary with 'fan_chart' and 'metrics' keys,
         matching ScenarioResult schema structure.
     """
-    weights_array = np.array(weights)
+    # Select by ticker so rows and columns always line up with the weights
+    means = mean_returns.loc[tickers].to_numpy(dtype=float)
+    cov = cov_matrix.loc[tickers, tickers].to_numpy(dtype=float)
 
-    # Step 1: apply scenario adjustments
-    daily_means, daily_cov = _apply_scenario_adjustments(
-        mean_returns, cov_matrix, tickers, scenario
+    weights_array = np.array(weights, dtype=float)
+    weights_array /= weights_array.sum()
+
+    multipliers = [getattr(e, scenario.value) for e in exposures]
+    mean_factors = np.array([m.mean_factor for m in multipliers])
+    vol_multipliers = np.array([m.vol_multiplier for m in multipliers])
+
+    adj_expected, adj_cov = _apply_scenario_adjustments(
+        means, cov, mean_factors, vol_multipliers
     )
-
-    # Step 2: run simulation
     snapshots = _run_simulation(
-        daily_means, daily_cov, weights_array, initial_value
+        adj_expected, cov, vol_multipliers, weights_array, initial_value
     )
-
-    # Step 3: compute metrics from day-180 terminal values
-    metrics = _compute_metrics(
-        snapshots[180], initial_value,
-        daily_means, daily_cov, weights_array
-    )
-
-    # Step 4: compute fan chart bands from all checkpoints
-    fan_chart = _compute_fan_chart(snapshots)
 
     return {
-        "fan_chart": fan_chart,
-        "metrics":   metrics,
+        "fan_chart": _compute_fan_chart(snapshots),
+        "metrics": _compute_metrics(
+            snapshots[HORIZON_DAYS], initial_value,
+            adj_expected, adj_cov, weights_array
+        ),
     }

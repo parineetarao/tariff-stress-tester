@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React from 'react'
 import {
   ComposedChart,
   Area,
@@ -12,40 +12,21 @@ import {
 import { motion } from 'framer-motion'
 
 export default function ScenarioFanChart({ results }) {
-  // Log data to verify shape
-  useEffect(() => {
-    if (results && results.scenarios && results.scenarios.length > 0) {
-      console.log('Scenario 1 fan chart:', results.scenarios[0].fan_chart)
-      console.log('Scenario 2 fan chart:', results.scenarios[1].fan_chart)
-      console.log('Scenario 3 fan chart:', results.scenarios[2].fan_chart)
-    }
-  }, [results])
-
   // Transform API data to recharts format
   const [baseline, escalation, tradeWar] = results.scenarios
 
-  const chartData = [30, 90, 180].map((day, i) => {
-    return {
-      day,
-      b_p5: baseline.fan_chart.p5[i],
-      b_p25: baseline.fan_chart.p25[i],
-      b_p50: baseline.fan_chart.p50[i],
-      b_p75: baseline.fan_chart.p75[i],
-      b_p95: baseline.fan_chart.p95[i],
-      e_p5: escalation.fan_chart.p5[i],
-      e_p25: escalation.fan_chart.p25[i],
-      e_p50: escalation.fan_chart.p50[i],
-      e_p75: escalation.fan_chart.p75[i],
-      e_p95: escalation.fan_chart.p95[i],
-      t_p5: tradeWar.fan_chart.p5[i],
-      t_p25: tradeWar.fan_chart.p25[i],
-      t_p50: tradeWar.fan_chart.p50[i],
-      t_p75: tradeWar.fan_chart.p75[i],
-      t_p95: tradeWar.fan_chart.p95[i],
+  // Each band is a [low, high] pair so the three scenarios overlay without
+  // hiding one another
+  const chartData = baseline.fan_chart.days.map((day, i) => {
+    const row = { day }
+    for (const [key, scenario] of [['b', baseline], ['e', escalation], ['t', tradeWar]]) {
+      const f = scenario.fan_chart
+      row[`${key}_outer`] = [f.p5[i], f.p95[i]]
+      row[`${key}_inner`] = [f.p25[i], f.p75[i]]
+      row[`${key}_p50`] = f.p50[i]
     }
+    return row
   })
-
-  console.log('Chart data:', JSON.stringify(chartData, null, 2))
 
   const CustomTooltip = ({ active, payload, label }) => {
     if (!active || !payload?.length) return null
@@ -267,10 +248,10 @@ export default function ScenarioFanChart({ results }) {
           />
           <Tooltip content={<CustomTooltip />} />
 
-          {/* Baseline - Outer band (p5 to p95) */}
+          {/* p5–p95 and p25–p75 bands */}
           <Area
             type="monotone"
-            dataKey="b_p95"
+            dataKey="b_outer"
             stroke="none"
             fill="#00d4aa"
             fillOpacity={0.06}
@@ -279,18 +260,7 @@ export default function ScenarioFanChart({ results }) {
           />
           <Area
             type="monotone"
-            dataKey="b_p5"
-            stroke="none"
-            fill="#06060a"
-            fillOpacity={1}
-            legendType="none"
-            isAnimationActive={false}
-          />
-
-          {/* Baseline - Inner band (p25 to p75) */}
-          <Area
-            type="monotone"
-            dataKey="b_p75"
+            dataKey="b_inner"
             stroke="none"
             fill="#00d4aa"
             fillOpacity={0.12}
@@ -299,18 +269,7 @@ export default function ScenarioFanChart({ results }) {
           />
           <Area
             type="monotone"
-            dataKey="b_p25"
-            stroke="none"
-            fill="#06060a"
-            fillOpacity={1}
-            legendType="none"
-            isAnimationActive={false}
-          />
-
-          {/* Escalation - Outer band (p5 to p95) */}
-          <Area
-            type="monotone"
-            dataKey="e_p95"
+            dataKey="e_outer"
             stroke="none"
             fill="#f59e0b"
             fillOpacity={0.06}
@@ -319,18 +278,7 @@ export default function ScenarioFanChart({ results }) {
           />
           <Area
             type="monotone"
-            dataKey="e_p5"
-            stroke="none"
-            fill="#06060a"
-            fillOpacity={1}
-            legendType="none"
-            isAnimationActive={false}
-          />
-
-          {/* Escalation - Inner band (p25 to p75) */}
-          <Area
-            type="monotone"
-            dataKey="e_p75"
+            dataKey="e_inner"
             stroke="none"
             fill="#f59e0b"
             fillOpacity={0.12}
@@ -339,18 +287,7 @@ export default function ScenarioFanChart({ results }) {
           />
           <Area
             type="monotone"
-            dataKey="e_p25"
-            stroke="none"
-            fill="#06060a"
-            fillOpacity={1}
-            legendType="none"
-            isAnimationActive={false}
-          />
-
-          {/* Trade War - Outer band (p5 to p95) */}
-          <Area
-            type="monotone"
-            dataKey="t_p95"
+            dataKey="t_outer"
             stroke="none"
             fill="#ef4444"
             fillOpacity={0.06}
@@ -359,30 +296,10 @@ export default function ScenarioFanChart({ results }) {
           />
           <Area
             type="monotone"
-            dataKey="t_p5"
-            stroke="none"
-            fill="#06060a"
-            fillOpacity={1}
-            legendType="none"
-            isAnimationActive={false}
-          />
-
-          {/* Trade War - Inner band (p25 to p75) */}
-          <Area
-            type="monotone"
-            dataKey="t_p75"
+            dataKey="t_inner"
             stroke="none"
             fill="#ef4444"
             fillOpacity={0.12}
-            legendType="none"
-            isAnimationActive={false}
-          />
-          <Area
-            type="monotone"
-            dataKey="t_p25"
-            stroke="none"
-            fill="#06060a"
-            fillOpacity={1}
             legendType="none"
             isAnimationActive={false}
           />
